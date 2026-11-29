@@ -76,3 +76,6 @@ Every table enforces tenant isolation via `business_id`.
 ## What Broke and How I Fixed It
 1. **GitHub 403 Cached Credential Conflict:** Pushing to `Rakesh-2k4/reply-desk` initially failed with HTTP 403 because Windows Credential Manager cached an older GitHub account. Fixed by clearing `git:https://github.com` in Windows Credential Manager and re-authorizing under `Rakesh-2k4`.
 2. **PowerShell Execution Policy:** Activating `venv` initially failed due to Windows default `Restricted` script execution policy. Fixed with `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.
+
+## Troubleshooting Log
+- [What Broke and How I Fixed It](./WHAT_BROKE.md)
