@@ -79,3 +79,4 @@ Every table enforces tenant isolation via `business_id`.
 
 ## Troubleshooting Log
 - [What Broke and How I Fixed It](./WHAT_BROKE.md)
+
