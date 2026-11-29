@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Chat with {{ biz.name }}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
+  <div class="max-w-lg w-full bg-white rounded-2xl shadow-lg overflow-hidden flex flex-col h-[600px]">
+    <div class="bg-indigo-600 text-white p-4">
+      <h1 class="font-bold text-lg">{{ biz.name }} — Customer Support</h1>
+      <p class="text-xs text-indigo-100">Powered by Reply Desk AI</p>
+    </div>
+
+    <div id="chat-box" class="flex-1 p-4 overflow-y-auto space-y-4">
+      <div class="bg-slate-100 p-3 rounded-xl text-sm text-slate-700 max-w-[85%]">
+        Hi! Ask any question about {{ biz.name }}.
+      </div>
+    </div>
+
+    <form id="chat-form" class="p-3 border-t flex gap-2">
+      <input id="q-input" type="text" placeholder="Type your question..." required class="flex-1 border rounded-xl px-3 py-2 text-sm">
+      <button class="bg-indigo-600 text-white px-4 py-2 rounded-xl text-sm font-medium">Send</button>
+    </form>
+  </div>
+
+  <script>
+    const slug = "{{ biz.slug }}";
+    const chatBox = document.getElementById('chat-box');
+    const form = document.getElementById('chat-form');
+    const input = document.getElementById('q-input');
+
+    function appendBubble(html, isUser) {
+      const div = document.createElement('div');
+      div.className = isUser
+        ? "bg-indigo-600 text-white p-3 rounded-xl text-sm max-w-[85%] ml-auto"
+        : "bg-slate-100 text-slate-800 p-3 rounded-xl text-sm max-w-[85%]";
+      div.innerHTML = html;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      appendBubble(q, true);
+      input.value = '';
+
+      const res = await fetch(`/api/chat/${slug}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q })
+      });
+      const data = await res.json();
+
+      let replyHtml = `<p>${data.answer}</p>`;
+      if (data.source) {
+        replyHtml += `<p class="mt-2 text-xs text-indigo-700 bg-indigo-50 p-1.5 rounded"><strong>Source used:</strong> ${data.source}</p>`;
+      }
+      if (data.needs_escalation && data.pending_id) {
+        replyHtml += `
+          <div class="mt-2 pt-2 border-t border-slate-200">
+            <p class="text-xs text-slate-600 mb-1">Leave your email so our team can reply:</p>
+            <div class="flex gap-1">
+              <input id="email-${data.pending_id}" type="email" placeholder="you@example.com" class="border rounded px-2 py-1 text-xs flex-1 bg-white">
+              <button onclick="submitEmail('${data.pending_id}', this)" class="bg-emerald-600 text-white px-2.5 py-1 rounded text-xs">Submit</button>
+            </div>
+          </div>`;
+      }
+      appendBubble(replyHtml, false);
+    });
+
+    async function submitEmail(pendingId, btn) {
+      const email = document.getElementById(`email-${pendingId}`).value.trim();
+      if (!email) return;
+      await fetch(`/api/pending/${pendingId}/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email })
+      });
+      btn.parentElement.innerHTML = `<span class="text-xs text-emerald-700 font-medium">✓ Saved! We will email ${email}.</span>`;
+    }
+  </script>
+</body>
+</html>

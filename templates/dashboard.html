@@ -1,0 +1,237 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ biz.name }} — Reply Desk Dashboard</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 min-h-screen text-slate-800">
+  <nav class="bg-white border-b border-slate-200 px-6 py-4 sticky top-0 z-10 shadow-sm">
+    <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-4">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-indigo-600 text-white font-bold flex items-center justify-center">RD</div>
+        <div>
+          <h1 class="font-bold text-lg leading-tight">{{ biz.name }}</h1>
+          <p class="text-xs text-slate-400">Workspace ID: {{ biz.id }}</p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <button onclick="copyLink()" id="copy-btn" class="border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 rounded-lg font-medium transition">
+          Copy Chat Link
+        </button>
+        <a href="{{ chat_link }}" target="_blank" class="bg-indigo-600 text-white px-3.5 py-1.5 rounded-lg font-medium hover:bg-indigo-700 transition">
+          Open Public Chat ↗
+        </a>
+        <a href="/logout" class="text-slate-500 hover:text-slate-900 px-2 py-1.5">Logout</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="max-w-6xl mx-auto p-6 space-y-8">
+    <!-- QUICK METRICS BAR -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Knowledge Brain Pieces</p>
+        <p class="text-2xl font-bold text-indigo-600 mt-1">{{ chunks|length }}</p>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Pending Escalations</p>
+        <p class="text-2xl font-bold text-amber-600 mt-1">{{ pending|length }}</p>
+      </div>
+      <div class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase">Recent Chat Logs</p>
+        <p class="text-2xl font-bold text-emerald-600 mt-1">{{ messages|length }}</p>
+      </div>
+    </div>
+
+    <!-- SECTION A: KNOWLEDGE BRAIN -->
+    <section class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+      <div class="flex justify-between items-center mb-4">
+        <div>
+          <h2 class="text-lg font-bold text-slate-800">A. Knowledge Brain</h2>
+          <p class="text-xs text-slate-500">Strictly isolated to {{ biz.name }}. AI answers only from these pieces.</p>
+        </div>
+      </div>
+
+      <div class="grid md:grid-cols-2 gap-6 mb-6">
+        <form method="post" action="/brain/add-text" class="space-y-3 bg-slate-50 border border-slate-200 p-4 rounded-xl">
+          <h3 class="font-semibold text-sm text-slate-700">Add Text Knowledge</h3>
+          <input type="text" name="label" placeholder="Topic (e.g. Clinic Hours & Pricing)" required class="w-full border border-slate-300 bg-white rounded-lg p-2.5 text-sm">
+          <textarea name="content" rows="3" placeholder="Paste FAQs, hours, policies, pricing..." required class="w-full border border-slate-300 bg-white rounded-lg p-2.5 text-sm"></textarea>
+          <button class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium transition">Save & Embed Text</button>
+        </form>
+
+        <form method="post" action="/brain/add-url" class="space-y-3 bg-slate-50 border border-slate-200 p-4 rounded-xl flex flex-col justify-between">
+          <div class="space-y-3">
+            <h3 class="font-semibold text-sm text-slate-700">Import Web Page Link</h3>
+            <input type="url" name="url" placeholder="https://example.com/faq" required class="w-full border border-slate-300 bg-white rounded-lg p-2.5 text-sm">
+            <p class="text-xs text-slate-500">Automatically scrapes text, splits into chunks, and embeds into pgvector.</p>
+          </div>
+          <button class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-medium self-start transition">Fetch & Embed URL</button>
+        </form>
+      </div>
+
+      <h3 class="font-semibold text-sm text-slate-700 mb-3">Stored Brain Pieces ({{ chunks|length }})</h3>
+      <div class="space-y-3">
+        {% for c in chunks %}
+        <div class="border border-slate-200 rounded-xl p-3.5 bg-slate-50/70">
+          <div class="flex justify-between items-center text-xs text-slate-500 mb-2">
+            <span class="bg-white border border-slate-200 px-2 py-0.5 rounded font-medium text-slate-700">{{ c.source_label }} · {{ c.source_type }}</span>
+            <form method="post" action="/brain/delete/{{ c.id }}">
+              <button class="text-red-600 hover:text-red-800 font-medium">Delete</button>
+            </form>
+          </div>
+          <form method="post" action="/brain/edit/{{ c.id }}" class="flex gap-2">
+            <textarea name="content" rows="2" class="w-full border border-slate-300 rounded-lg p-2 text-sm bg-white">{{ c.content }}</textarea>
+            <button class="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-1.5 rounded-lg text-xs font-medium self-start">Update</button>
+          </form>
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-500 italic">No knowledge pieces yet. Add text or a web link above.</p>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- SECTION C: PENDING QUESTIONS -->
+    <section class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+      <div class="mb-4">
+        <h2 class="text-lg font-bold text-slate-800">C. Pending Questions & Email Escalations</h2>
+        <p class="text-xs text-slate-500">Unanswered customer queries. Reply by email, retry failures, or promote answers to the Brain.</p>
+      </div>
+
+      <div class="space-y-4">
+        {% for p in pending %}
+        <div class="border border-slate-200 rounded-xl p-4 bg-slate-50/50">
+          <div class="flex justify-between items-start gap-4 mb-2">
+            <div>
+              <p class="font-semibold text-slate-800">Q: {{ p.customer_question }}</p>
+              <p class="text-xs text-slate-500 mt-0.5">Customer Email: <strong>{{ p.customer_email or "Not provided yet" }}</strong></p>
+            </div>
+            <span class="text-xs px-2.5 py-1 rounded-full font-semibold
+              {% if p.status == 'sent' %}bg-emerald-100 text-emerald-800
+              {% elif p.status == 'failed' %}bg-red-100 text-red-800
+              {% else %}bg-amber-100 text-amber-800{% endif %}">
+              {{ p.status|upper }} (Attempts: {{ p.retry_count }})
+            </span>
+          </div>
+
+          {% if p.email_error %}
+            <p class="text-xs text-red-700 bg-red-50 border border-red-200 p-2 rounded-lg mb-2">Email Failure Reason: {{ p.email_error }}</p>
+          {% endif %}
+
+          <form method="post" action="/pending/reply/{{ p.id }}" class="flex gap-2 mb-2">
+            <input type="text" name="owner_reply" value="{{ p.owner_reply or '' }}" placeholder="Write your reply to send by email..." required class="w-full border border-slate-300 bg-white rounded-lg p-2 text-sm">
+            <button class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap">Send Email Reply</button>
+          </form>
+
+          <div class="flex gap-3 items-center">
+            {% if p.status == 'failed' and p.owner_reply and p.customer_email %}
+            <form method="post" action="/pending/retry/{{ p.id }}">
+              <button class="text-xs bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 rounded-lg font-medium">Retry Email Send</button>
+            </form>
+            {% endif %}
+
+            {% if p.owner_reply and not p.promoted_to_brain %}
+            <form method="post" action="/pending/promote/{{ p.id }}">
+              <button class="text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg font-medium">Add this answer to the Brain</button>
+            </form>
+            {% elif p.promoted_to_brain %}
+              <span class="text-xs text-emerald-700 font-semibold">✓ Added to Brain</span>
+            {% endif %}
+          </div>
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-500 italic">No pending questions yet.</p>
+        {% endfor %}
+      </div>
+    </section>
+
+    <!-- SECTION D: RATE ANSWERS & LESSONS -->
+    <section class="bg-white border border-slate-200 p-6 rounded-xl shadow-sm">
+      <div class="mb-4">
+        <h2 class="text-lg font-bold text-slate-800">D. Rate Chat Answers & Owner Lessons</h2>
+        <p class="text-xs text-slate-500">Mark answers Good or Bad. Saved lessons override future answers for this business.</p>
+      </div>
+
+      <div id="compare-box" class="hidden mb-6 border-2 border-indigo-500 bg-indigo-50 p-4 rounded-xl">
+        <div class="flex justify-between items-center mb-2">
+          <h3 class="font-bold text-indigo-900">Side-by-Side Comparison ("Ask this question again")</h3>
+          <button onclick="document.getElementById('compare-box').classList.add('hidden')" class="text-xs text-slate-600 hover:text-slate-900">Close ✕</button>
+        </div>
+        <p class="text-sm font-medium text-slate-800 mb-3" id="cmp-question"></p>
+        <div class="grid md:grid-cols-2 gap-4">
+          <div class="bg-white p-3.5 rounded-lg border border-red-200">
+            <span class="text-xs font-bold text-red-600 uppercase">Old Answer (Before Lesson)</span>
+            <p class="text-sm mt-1 text-slate-700" id="cmp-old"></p>
+          </div>
+          <div class="bg-white p-3.5 rounded-lg border border-emerald-300">
+            <span class="text-xs font-bold text-emerald-700 uppercase">New Answer (After Lesson)</span>
+            <p class="text-sm mt-1 text-slate-800 font-medium" id="cmp-new"></p>
+            <p class="text-xs text-slate-500 mt-1" id="cmp-source"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="space-y-4">
+        {% for m in messages %}
+        <div class="border border-slate-200 rounded-xl p-4">
+          <p class="font-semibold text-slate-800">Customer: {{ m.customer_question }}</p>
+          <p class="text-sm text-slate-700 mt-1">AI Reply: {{ m.ai_answer }}</p>
+          <p class="text-xs text-slate-400 mt-1">Source: {{ m.source_excerpt or 'None' }}</p>
+
+          {% if m.lesson_right_answer %}
+            <div class="mt-2 bg-emerald-50 border border-emerald-200 p-2.5 rounded-lg text-xs text-emerald-900">
+              <strong>Saved Lesson Right Answer:</strong> {{ m.lesson_right_answer }}
+            </div>
+          {% endif %}
+
+          <div class="mt-3 flex flex-wrap items-center gap-3">
+            <form method="post" action="/messages/rate/{{ m.id }}">
+              <input type="hidden" name="rating" value="good">
+              <button class="text-xs px-3 py-1.5 rounded-lg border font-medium {% if m.rating == 'good' %}bg-emerald-600 text-white border-emerald-600{% else %}bg-white text-slate-700 border-slate-300 hover:bg-slate-50{% endif %}">
+                👍 Good
+              </button>
+            </form>
+
+            <form method="post" action="/messages/rate/{{ m.id }}" class="flex gap-2 flex-1 min-w-[260px]">
+              <input type="hidden" name="rating" value="bad">
+              <input type="text" name="right_answer" value="{{ m.lesson_right_answer or '' }}" placeholder="If Bad, type the right answer here..." required class="border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs w-full">
+              <button class="text-xs px-3 py-1.5 rounded-lg font-medium whitespace-nowrap {% if m.rating == 'bad' %}bg-red-600 text-white{% else %}bg-red-50 text-red-700 border border-red-200 hover:bg-red-100{% endif %}">
+                👎 Mark Bad & Save Lesson
+              </button>
+            </form>
+
+            <button onclick="reaskQuestion('{{ m.id }}')" class="text-xs bg-indigo-600 hover:bg-indigo-700 text-white px-3 py-1.5 rounded-lg font-medium">
+              Ask this question again
+            </button>
+          </div>
+        </div>
+        {% else %}
+        <p class="text-sm text-slate-500 italic">No chat conversations yet. Open your public chat link and ask a question!</p>
+        {% endfor %}
+      </div>
+    </section>
+  </main>
+
+  <script>
+    function copyLink() {
+      navigator.clipboard.writeText("{{ chat_link }}");
+      const btn = document.getElementById('copy-btn');
+      btn.innerText = "✓ Copied!";
+      setTimeout(() => btn.innerText = "Copy Chat Link", 2000);
+    }
+
+    async function reaskQuestion(messageId) {
+      const res = await fetch(`/api/messages/reask/${messageId}`, { method: 'POST' });
+      const data = await res.json();
+      document.getElementById('cmp-question').innerText = "Question: " + data.question;
+      document.getElementById('cmp-old').innerText = data.old_answer;
+      document.getElementById('cmp-new').innerText = data.new_answer;
+      document.getElementById('cmp-source').innerText = "Source: " + (data.new_source || "Fallback");
+      const box = document.getElementById('compare-box');
+      box.classList.remove('hidden');
+      box.scrollIntoView({ behavior: 'smooth' });
+    }
+  </script>
+</body>
+</html>

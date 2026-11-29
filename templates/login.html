@@ -1,0 +1,50 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Reply Desk — Business Owner Portal</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-100 min-h-screen flex items-center justify-center p-6">
+  <div class="max-w-4xl w-full grid md:grid-cols-2 gap-6">
+    <div class="bg-white p-8 rounded-xl shadow">
+      <h1 class="text-2xl font-bold text-slate-800 mb-1">Reply Desk</h1>
+      <p class="text-sm text-slate-500 mb-6">Owner Sign In</p>
+      {% if error %}
+        <div class="bg-red-50 text-red-700 p-3 rounded mb-4 text-sm">{{ error }}</div>
+      {% endif %}
+      <form method="post" action="/login" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Owner Email</label>
+          <input type="email" name="owner_email" required class="mt-1 w-full border rounded-lg p-2.5">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Password</label>
+          <input type="password" name="password" required class="mt-1 w-full border rounded-lg p-2.5">
+        </div>
+        <button class="w-full bg-indigo-600 text-white py-2.5 rounded-lg font-medium hover:bg-indigo-700">Sign In</button>
+      </form>
+    </div>
+
+    <div class="bg-white p-8 rounded-xl shadow">
+      <h2 class="text-xl font-bold text-slate-800 mb-1">Create Business Workspace</h2>
+      <p class="text-sm text-slate-500 mb-6">Get your own isolated Knowledge Brain & chat link</p>
+      <form method="post" action="/signup" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Business Name</label>
+          <input type="text" name="business_name" placeholder="Apex Dental Clinic" required class="mt-1 w-full border rounded-lg p-2.5">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Owner Email</label>
+          <input type="email" name="owner_email" placeholder="owner@apexdental.com" required class="mt-1 w-full border rounded-lg p-2.5">
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700">Password</label>
+          <input type="password" name="password" required class="mt-1 w-full border rounded-lg p-2.5">
+        </div>
+        <button class="w-full bg-emerald-600 text-white py-2.5 rounded-lg font-medium hover:bg-emerald-700">Create Workspace</button>
+      </form>
+    </div>
+  </div>
+</body>
+</html>
