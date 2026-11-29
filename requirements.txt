@@ -1,0 +1,14 @@
+﻿fastapi
+uvicorn[standard]
+psycopg2-binary
+pgvector
+google-genai
+beautifulsoup4
+requests
+python-multipart
+itsdangerous
+passlib[bcrypt]
+bcrypt==4.0.1
+python-dotenv
+jinja2
+pytest
