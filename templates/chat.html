@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -8,7 +8,7 @@
 <body class="bg-slate-100 min-h-screen flex items-center justify-center p-4">
   <div class="max-w-lg w-full bg-white rounded-2xl shadow-lg overflow-hidden flex flex-col h-[600px]">
     <div class="bg-indigo-600 text-white p-4">
-      <h1 class="font-bold text-lg">{{ biz.name }} — Customer Support</h1>
+      <h1 class="font-bold text-lg">{{ biz.name }} â€” Customer Support</h1>
       <p class="text-xs text-indigo-100">Powered by Reply Desk AI</p>
     </div>
 
@@ -77,9 +77,9 @@
       await fetch(`/api/pending/${pendingId}/email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email, slug: "{{ biz.slug }}" })
       });
-      btn.parentElement.innerHTML = `<span class="text-xs text-emerald-700 font-medium">✓ Saved! We will email ${email}.</span>`;
+      btn.parentElement.innerHTML = `<span class="text-xs text-emerald-700 font-medium">âœ“ Saved! We will email ${email}.</span>`;
     }
   </script>
 </body>

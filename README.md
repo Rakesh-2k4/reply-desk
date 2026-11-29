@@ -3,8 +3,16 @@
 An AI customer support helper built for small businesses. Each business gets an isolated workspace, a vector-powered Knowledge Brain, a public chat widget with inline source citations, human escalation with email delivery + retry tracking, and an owner-only answer rating loop (`lessons`) that improves future replies automatically.
 
 ## AI Models Used (Exact Identifiers)
-* **Reasoning / Chat Model:** `gemini-2.5-flash` (configured via `LLM_MODEL` in `.env`)
-* **Embedding Model:** `text-embedding-004` (768-dimensional vectors, configured via `EMBEDDING_MODEL` in `.env`)
+- **Reasoning / Chat Model:** `gemini-2.5-flash` (configured via `LLM_MODEL` in `.env`)
+- **Embedding Model:** `gemini-embedding-001` (768-dimensional vectors, configured via `EMBEDDING_MODEL` in `.env`)
+
+## Day-by-Day Build Roadmap
+- **Day 1 — Architecture, Multi-Tenant Schema & Auth:** Designed the PostgreSQL + `pgvector` schema (`businesses`, `knowledge_chunks`, `chat_messages`, `pending_questions`, `lessons`) with `business_id` isolation, implemented owner signup/login with PBKDF2 password hashing and required `SECRET_KEY` session security.
+- **Day 2 — Knowledge Brain Ingestion & Vector Search:** Built text and URL ingestion with chunking (`600` chars, `80`-char overlap), generated 768-dimensional embeddings using `gemini-embedding-001`, and implemented cosine similarity retrieval scoped strictly per `business_id`.
+- **Day 3 — Grounded Public Chat & Inline Source Citations:** Created `/chat/{slug}` and `/api/chat/{slug}` powered by `gemini-2.5-flash`, grounding responses strictly in retrieved Brain chunks with visible source excerpts and safe fallback when context is missing.
+- **Day 4 — Escalation Queue, SMTP Email Delivery & Brain Promotion:** Added `pending_questions` escalation for unanswered queries, customer email capture scoped by business, SMTP reply dispatch with delivery status/retry tracking, and one-click promotion of owner replies into the Knowledge Brain.
+- **Day 5 — Owner Rating Loop (`lessons`) & Self-Improvement:** Implemented Good/Bad owner ratings on chat responses, storing corrected answers in `lessons` and prioritizing lesson similarity checks before standard Brain retrieval, plus an Old vs. New re-ask comparison.
+- **Day 6 — Tenant Isolation Testing, Cloud Deployment & Documentation:** Wrote automated isolation tests (`test_isolation.py`), deployed to Render with managed PostgreSQL + `pgvector`, documented production issues in `WHAT_BROKE.md`, and verified all end-to-end workflows.
 
 ## Database Schema (`PostgreSQL + pgvector`)
 Every table enforces tenant isolation via `business_id`.
@@ -16,7 +24,7 @@ Every table enforces tenant isolation via `business_id`.
 | `name` | `TEXT` | Business display name |
 | `slug` | `TEXT` (UNIQUE) | Public chat URL slug (`/chat/{slug}`) |
 | `owner_email` | `TEXT` (UNIQUE) | Owner login email |
-| `password_hash` | `TEXT` | Bcrypt password hash |
+| `password_hash` | `TEXT` | PBKDF2 password hash |
 | `created_at` | `TIMESTAMPTZ` | Creation timestamp |
 
 ### 2. `knowledge_chunks`
@@ -27,7 +35,7 @@ Every table enforces tenant isolation via `business_id`.
 | `source_type` | `TEXT` | `'text'`, `'url'`, or `'pending_promoted'` |
 | `source_label` | `TEXT` | Title or source URL |
 | `content` | `TEXT` | Chunked text content |
-| `embedding` | `VECTOR(768)` | `text-embedding-004` vector |
+| `embedding` | `VECTOR(768)` | `gemini-embedding-001` vector |
 | `created_at` | `TIMESTAMPTZ` | Creation timestamp |
 
 ### 3. `chat_messages`
@@ -69,14 +77,9 @@ Every table enforces tenant isolation via `business_id`.
 | `updated_at` | `TIMESTAMPTZ` | Last update timestamp |
 
 ## Live Link & Test Login
-* **Live App URL:** *(Will be added after Render deploy)*
-* **Test Owner Email:** `owner@apexdental.com`
-* **Test Owner Password:** `DemoPass123!`
-
-## What Broke and How I Fixed It
-1. **GitHub 403 Cached Credential Conflict:** Pushing to `Rakesh-2k4/reply-desk` initially failed with HTTP 403 because Windows Credential Manager cached an older GitHub account. Fixed by clearing `git:https://github.com` in Windows Credential Manager and re-authorizing under `Rakesh-2k4`.
-2. **PowerShell Execution Policy:** Activating `venv` initially failed due to Windows default `Restricted` script execution policy. Fixed with `Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser`.
+- **Live App URL:** https://reply-desk-14ie.onrender.com
+- **Test Owner Email:** `testowner@apexdental.com`
+- **Test Owner Password:** `DemoPass123!`
 
 ## Troubleshooting Log
 - [What Broke and How I Fixed It](./WHAT_BROKE.md)
-

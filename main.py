@@ -21,8 +21,12 @@ from email_service import send_customer_email
 
 load_dotenv()
 
+SECRET_KEY = os.getenv("SECRET_KEY")
+if not SECRET_KEY or not SECRET_KEY.strip():
+    raise RuntimeError("SECRET_KEY environment variable is required and cannot be empty.")
+
 app = FastAPI(title="Reply Desk")
-app.add_middleware(SessionMiddleware, secret_key=os.getenv("SECRET_KEY", "replydesk-secret-2026"))
+app.add_middleware(SessionMiddleware, secret_key=SECRET_KEY)
 templates = Jinja2Templates(directory="templates")
 pwd_ctx = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 
@@ -71,8 +75,7 @@ def signup(
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM businesses WHERE owner_email = %s;", (owner_email.strip().lower(),))
             if cur.fetchone():
-                return templates.TemplateResponse(request, "login.html", {"error": "Email already registered. Please log in."}
-                )
+                return templates.TemplateResponse(request, "login.html", {"error": "Email already registered. Please log in."})
             slug = slugify(business_name)
             pw_hash = pwd_ctx.hash(password)
             cur.execute(
@@ -102,8 +105,7 @@ def login(request: Request, owner_email: str = Form(...), password: str = Form(.
             )
             biz = cur.fetchone()
         if not biz or not pwd_ctx.verify(password, biz["password_hash"]):
-            return templates.TemplateResponse(request, "login.html", {"error": "Invalid email or password."}
-            )
+            return templates.TemplateResponse(request, "login.html", {"error": "Invalid email or password."})
         request.session["business_id"] = str(biz["id"])
         return RedirectResponse("/dashboard", status_code=302)
     finally:
@@ -155,8 +157,10 @@ def dashboard(request: Request):
 
         base_url = str(request.base_url).rstrip("/")
         chat_link = f"{base_url}/chat/{biz['slug']}"
-        return templates.TemplateResponse(request, "dashboard.html", {
-                
+        return templates.TemplateResponse(
+            request,
+            "dashboard.html",
+            {
                 "biz": biz,
                 "chat_link": chat_link,
                 "chunks": chunks,
@@ -358,7 +362,7 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
             cur.execute(
                 """
                 INSERT INTO chat_messages (business_id, customer_question, ai_answer, source_excerpt)
-                VALUES (%s, %s, %s, 'No Brain match â€” sent to Pending');
+                VALUES (%s, %s, %s, 'No Brain match - sent to Pending');
                 """,
                 (business_id, question, FALLBACK_REPLY),
             )
@@ -397,13 +401,32 @@ async def api_chat(slug: str, request: Request):
 async def save_customer_email(pending_id: str, request: Request):
     body = await request.json()
     email = (body.get("email") or "").strip()
+    slug = (body.get("slug") or "").strip()
+    biz = get_current_business(request)
+
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(
-                "UPDATE pending_questions SET customer_email = %s WHERE id = %s;",
-                (email, pending_id),
-            )
+            if biz:
+                cur.execute(
+                    "UPDATE pending_questions SET customer_email = %s WHERE id = %s AND business_id = %s;",
+                    (email, pending_id, str(biz["id"])),
+                )
+            elif slug:
+                cur.execute(
+                    """
+                    UPDATE pending_questions pq
+                    SET customer_email = %s
+                    FROM businesses b
+                    WHERE pq.id = %s AND pq.business_id = b.id AND b.slug = %s;
+                    """,
+                    (email, pending_id, slug),
+                )
+            else:
+                raise HTTPException(status_code=403, detail="Business context required.")
+
+            if cur.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Pending question not found for this business.")
         conn.commit()
         return JSONResponse({"ok": True})
     finally:
@@ -605,4 +628,3 @@ def reask_message(request: Request, message_id: str):
         )
     finally:
         conn.close()
-
