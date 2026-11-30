@@ -31,8 +31,9 @@ def test_business_isolation():
                 (biz_a_id,),
             )
             msg_id = str(cur.fetchone()["id"])
+
             cur.execute(
-                "INSERT INTO lessons (business_id, chat_message_id, question_pattern, bad_answer, right_answer) VALUES (%s, %s, 'Secret Q', 'Wrong A', 'Right A');",
+                "INSERT INTO lessons (business_id, chat_message_id, question_pattern, bad_answer, right_answer) VALUES (%s, %s, 'Secret Q', 'Wrong A', 'Right A v1');",
                 (biz_a_id, msg_id),
             )
             cur.execute(
@@ -41,20 +42,37 @@ def test_business_isolation():
             )
             pending_a_id = str(cur.fetchone()["id"])
 
+            # Business B cannot read Business A's knowledge chunks, lessons, or pending questions
             cur.execute("SELECT * FROM knowledge_chunks WHERE business_id = %s;", (biz_b_id,))
             assert cur.fetchall() == [], "Business B leaked Business A knowledge chunks!"
 
             cur.execute("SELECT * FROM lessons WHERE business_id = %s;", (biz_b_id,))
             assert cur.fetchall() == [], "Business B leaked Business A lessons!"
 
+            cur.execute("SELECT * FROM pending_questions WHERE business_id = %s;", (biz_b_id,))
+            assert cur.fetchall() == [], "Business B leaked Business A pending questions!"
+
+            # Business B cannot modify or delete Business A's knowledge chunks, lessons, or pending questions
             cur.execute(
-                "DELETE FROM knowledge_chunks WHERE business_id = %s AND source_label = 'Secret A';",
-                (biz_b_id,),
+                "DELETE FROM knowledge_chunks WHERE id IN (SELECT id FROM knowledge_chunks WHERE business_id = %s) AND business_id = %s;",
+                (biz_a_id, biz_b_id),
             )
-            assert cur.rowcount == 0, "Business B was able to delete Business A data!"
+            assert cur.rowcount == 0, "Business B was able to delete Business A knowledge chunks!"
+
+            cur.execute(
+                "UPDATE lessons SET right_answer = 'Hacked Lesson' WHERE chat_message_id = %s AND business_id = %s;",
+                (msg_id, biz_b_id),
+            )
+            assert cur.rowcount == 0, "Business B was able to modify Business A lesson!"
+
+            cur.execute(
+                "UPDATE pending_questions SET owner_reply = 'Hacked Reply', status = 'sent' WHERE id = %s AND business_id = %s;",
+                (pending_a_id, biz_b_id),
+            )
+            assert cur.rowcount == 0, "Business B was able to modify Business A pending question!"
         conn.commit()
 
-        # Verify Business B cannot modify Business A's pending question email
+        # Verify Business B cannot modify Business A's pending question email via API
         client = TestClient(app)
         resp = client.post(
             f"/api/pending/{pending_a_id}/email",
@@ -66,6 +84,27 @@ def test_business_isolation():
             cur.execute("SELECT customer_email FROM pending_questions WHERE id = %s;", (pending_a_id,))
             row = cur.fetchone()
             assert row["customer_email"] == "orig@client.com", "Business B overwrote Business A's pending customer email!"
+
+            # Verify rating the same answer Bad twice updates the existing lesson instead of creating a second one
+            cur.execute(
+                """
+                INSERT INTO lessons (business_id, chat_message_id, question_pattern, bad_answer, right_answer, updated_at)
+                VALUES (%s, %s, 'Secret Q', 'Wrong A', 'Right A v2', NOW())
+                ON CONFLICT (chat_message_id)
+                DO UPDATE SET
+                    right_answer = EXCLUDED.right_answer,
+                    bad_answer = EXCLUDED.bad_answer,
+                    updated_at = NOW();
+                """,
+                (biz_a_id, msg_id),
+            )
+        conn.commit()
+
+        with conn.cursor() as cur:
+            cur.execute("SELECT right_answer FROM lessons WHERE chat_message_id = %s;", (msg_id,))
+            lessons_for_msg = cur.fetchall()
+            assert len(lessons_for_msg) == 1, f"Expected 1 lesson row after re-rating, got {len(lessons_for_msg)}"
+            assert lessons_for_msg[0]["right_answer"] == "Right A v2", "Lesson was not updated with the new right answer!"
     finally:
         with conn.cursor() as cur:
             cur.execute("DELETE FROM businesses WHERE id IN (%s, %s);", (biz_a_id, biz_b_id))
