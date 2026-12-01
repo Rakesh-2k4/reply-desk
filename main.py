@@ -548,6 +548,23 @@ def promote_pending_to_brain(request: Request, pending_id: str):
     finally:
         conn.close()
 
+@app.post("/pending/delete/{pending_id}")
+def delete_pending(request: Request, pending_id: str):
+    biz = get_current_business(request)
+    if not biz:
+        raise HTTPException(status_code=401)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM pending_questions WHERE id = %s AND business_id = %s;",
+                (pending_id, str(biz["id"])),
+            )
+        conn.commit()
+        return RedirectResponse("/dashboard", status_code=302)
+    finally:
+        conn.close()
+
 
 # -------------------- RATE ANSWERS & LESSONS LOOP --------------------
 

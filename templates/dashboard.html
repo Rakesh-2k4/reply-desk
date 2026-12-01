@@ -124,6 +124,10 @@
             <button class="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap">Send Email Reply</button>
           </form>
 
+          <form method="post" action="/pending/delete/{{ item.id }}" style="display:inline;">
+            <button type="submit">Delete</button>
+          </form>
+
           <div class="flex gap-3 items-center">
             {% if p.status == 'failed' and p.owner_reply and p.customer_email %}
             <form method="post" action="/pending/retry/{{ p.id }}">
