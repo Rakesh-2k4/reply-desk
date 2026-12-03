@@ -327,7 +327,7 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
                 (q_emb, business_id, q_emb),
             )
             rows = cur.fetchall()
-            relevant = [r for r in rows if r["sim"] is not None and float(r["sim"]) >= 0.62]
+            relevant = [r for r in rows if r["sim"] is not None and float(r["sim"]) >= 0.42]
 
             answer, top_chunk = generate_grounded_answer(question, relevant)
             if top_chunk:
@@ -645,3 +645,4 @@ def reask_message(request: Request, message_id: str):
         )
     finally:
         conn.close()
+
