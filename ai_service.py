@@ -1,5 +1,6 @@
 ﻿import os
 import re
+import difflib
 import requests
 from bs4 import BeautifulSoup
 from google import genai
@@ -54,6 +55,33 @@ def fetch_url_text(url: str) -> str:
     for tag in soup(["script", "style", "nav", "footer", "header"]):
         tag.decompose()
     return soup.get_text(separator=" ", strip=True)
+
+
+def classify_topic(question: str) -> str:
+    q = question.lower()
+    if any(w in q for w in ["price", "cost", "fee", "fees", "pay", "plan", "membership", "discount"]):
+        return "Pricing & Fees"
+    if any(w in q for w in ["hour", "open", "close", "time", "sunday", "weekend", "schedule", "appointment", "book"]):
+        return "Hours & Appointments"
+    if any(w in q for w in ["location", "address", "where", "parking", "home visit", "branch"]):
+        return "Location & Visits"
+    return "General Support"
+
+
+def compute_text_diff(old_text: str, new_text: str) -> str:
+    if old_text.strip() == new_text.strip():
+        return "No changes detected on weekly check."
+    old_words = old_text.split()
+    new_words = new_text.split()
+    diff = list(difflib.unified_diff(old_words, new_words, lineterm="", n=2))
+    added = [d[1:] for d in diff if d.startswith("+") and not d.startswith("+++")]
+    removed = [d[1:] for d in diff if d.startswith("-") and not d.startswith("---")]
+    parts = []
+    if added:
+        parts.append("Added: " + " ".join(added[:40]))
+    if removed:
+        parts.append("Removed: " + " ".join(removed[:40]))
+    return " | ".join(parts) if parts else "Page content updated."
 
 
 def generate_grounded_answer(question: str, chunks: list[dict]) -> tuple[str, dict | None]:
