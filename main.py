@@ -646,3 +646,188 @@ def reask_message(request: Request, message_id: str):
     finally:
         conn.close()
 
+
+import csv
+import io
+from fastapi import Response
+from ai_service import classify_topic, compute_text_diff
+
+
+@app.post("/settings/match-score")
+def update_match_score(request: Request, min_match_score: float = Form(...)):
+    biz = get_current_business(request)
+    if not biz:
+        raise HTTPException(status_code=401)
+    clamped = max(0.0, min(1.0, float(min_match_score)))
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE businesses SET min_match_score = %s WHERE id = %s;",
+                (clamped, str(biz["id"])),
+            )
+        conn.commit()
+        return RedirectResponse("/dashboard", status_code=302)
+    finally:
+        conn.close()
+
+
+@app.post("/brain/watch-url")
+def watch_brain_url(request: Request, url: str = Form(...)):
+    biz = get_current_business(request)
+    if not biz:
+        raise HTTPException(status_code=401)
+    clean_url = url.strip()
+    raw_text = fetch_url_text(clean_url)
+    pieces = chunk_text(raw_text)[:15]
+    bid = str(biz["id"])
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM knowledge_chunks WHERE business_id = %s AND source_label = %s;", (bid, clean_url))
+            for piece in pieces:
+                emb = vector_literal(get_embedding(piece))
+                cur.execute(
+                    """
+                    INSERT INTO knowledge_chunks (business_id, source_type, source_label, content, embedding)
+                    VALUES (%s, 'watched_url', %s, %s, %s::vector);
+                    """,
+                    (bid, clean_url, piece, emb),
+                )
+            cur.execute(
+                """
+                INSERT INTO watched_urls (business_id, url, last_content, last_diff, last_checked_at)
+                VALUES (%s, %s, %s, 'Imported web page into Brain', NOW())
+                ON CONFLICT (business_id, url)
+                DO UPDATE SET
+                    last_diff = CASE
+                        WHEN watched_urls.last_content = EXCLUDED.last_content THEN 'No changes detected.'
+                        ELSE 'Updated page content imported.'
+                    END,
+                    last_content = EXCLUDED.last_content,
+                    last_checked_at = NOW();
+                """,
+                (bid, clean_url, raw_text[:12000]),
+            )
+        conn.commit()
+        return RedirectResponse("/dashboard", status_code=302)
+    finally:
+        conn.close()
+
+
+@app.post("/brain/watch-url/check/{watch_id}")
+def check_watched_url(request: Request, watch_id: str):
+    biz = get_current_business(request)
+    if not biz:
+        raise HTTPException(status_code=401)
+    bid = str(biz["id"])
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM watched_urls WHERE id = %s AND business_id = %s;", (watch_id, bid))
+            row = cur.fetchone()
+            if not row:
+                raise HTTPException(status_code=404)
+            new_text = fetch_url_text(row["url"])[:12000]
+            diff_summary = compute_text_diff(row["last_content"], new_text)
+            if new_text.strip() != row["last_content"].strip():
+                pieces = chunk_text(new_text)[:15]
+                cur.execute("DELETE FROM knowledge_chunks WHERE business_id = %s AND source_label = %s;", (bid, row["url"]))
+                for piece in pieces:
+                    emb = vector_literal(get_embedding(piece))
+                    cur.execute(
+                        """
+                        INSERT INTO knowledge_chunks (business_id, source_type, source_label, content, embedding)
+                        VALUES (%s, 'watched_url', %s, %s, %s::vector);
+                        """,
+                        (bid, row["url"], piece, emb),
+                    )
+            cur.execute(
+                """
+                UPDATE watched_urls
+                SET last_content = %s, last_diff = %s, last_checked_at = NOW()
+                WHERE id = %s AND business_id = %s;
+                """,
+                (new_text, diff_summary, watch_id, bid),
+            )
+        conn.commit()
+        return RedirectResponse("/dashboard", status_code=302)
+    finally:
+        conn.close()
+
+
+@app.get("/embed/{slug}.js")
+def embed_widget_js(request: Request, slug: str):
+    base_url = str(request.base_url).rstrip("/")
+    js = f"""(function() {{
+  if (document.getElementById('replydesk-widget-btn')) return;
+  const chatUrl = '{base_url}/chat/{slug}';
+  const btn = document.createElement('a');
+  btn.id = 'replydesk-widget-btn';
+  btn.href = chatUrl;
+  btn.target = '_blank';
+  btn.rel = 'noopener noreferrer';
+  btn.textContent = 'Chat with Support';
+  btn.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:99999;background:#4f46e5;color:#fff;padding:12px 18px;border-radius:999px;font-family:sans-serif;font-size:14px;font-weight:600;text-decoration:none;box-shadow:0 8px 24px rgba(0,0,0,0.18);';
+  document.body.appendChild(btn);
+}})();
+"""
+    return Response(content=js, media_type="application/javascript")
+
+
+@app.get("/chats/export.csv")
+def export_chats_csv(
+    request: Request,
+    q: str = "",
+    date_from: str = "",
+    date_to: str = "",
+):
+    biz = get_current_business(request)
+    if not biz:
+        raise HTTPException(status_code=401)
+    bid = str(biz["id"])
+
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            sql = """
+                SELECT id, customer_question, ai_answer, rating, source_excerpt, created_at
+                FROM chat_messages
+                WHERE business_id = %s
+            """
+            params = [bid]
+            if q.strip():
+                sql += " AND (customer_question ILIKE %s OR ai_answer ILIKE %s)"
+                like_q = f"%{q.strip()}%"
+                params.extend([like_q, like_q])
+            if date_from.strip():
+                sql += " AND created_at >= %s::timestamptz"
+                params.append(f"{date_from.strip()}T00:00:00Z")
+            if date_to.strip():
+                sql += " AND created_at <= %s::timestamptz"
+                params.append(f"{date_to.strip()}T23:59:59Z")
+            sql += " ORDER BY created_at DESC;"
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(["id", "customer_question", "ai_answer", "rating", "source_excerpt", "created_at"])
+        for r in rows:
+            writer.writerow([
+                str(r["id"]),
+                r["customer_question"],
+                r["ai_answer"],
+                r["rating"] or "",
+                r["source_excerpt"] or "",
+                r["created_at"].isoformat() if r["created_at"] else "",
+            ])
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{biz["slug"]}-chats.csv"'},
+        )
+    finally:
+        conn.close()
+
+
