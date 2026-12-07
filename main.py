@@ -46,6 +46,10 @@ def slugify(name: str) -> str:
     return f"{base}-{uuid.uuid4().hex[:4]}"
 
 
+def normalize_question(text: str) -> str:
+    return " ".join((text or "").strip().lower().split())
+
+
 def get_current_business(request: Request):
     biz_id = request.session.get("business_id")
     if not biz_id:
@@ -480,7 +484,9 @@ def public_chat_page(request: Request, slug: str):
 
 
 def run_chat_pipeline(business_id: str, question: str) -> dict:
-    q_emb = vector_literal(get_embedding(question))
+    clean_q = (question or "").strip()
+    norm_q = normalize_question(clean_q)
+    q_emb = vector_literal(get_embedding(clean_q))
     conn = get_conn()
     try:
         with conn.cursor() as cur:
@@ -494,33 +500,51 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
             # 1. Check owner-verified lessons FIRST (strictly scoped to business_id)
             cur.execute(
                 """
-                SELECT id, right_answer, 1 - (question_embedding <=> %s::vector) AS sim
+                SELECT id, question_pattern, right_answer, updated_at, 1 - (question_embedding <=> %s::vector) AS sim
                 FROM lessons
                 WHERE business_id = %s
-                ORDER BY question_embedding <=> %s::vector ASC
-                LIMIT 1;
+                ORDER BY updated_at DESC, question_embedding <=> %s::vector ASC;
                 """,
                 (q_emb, business_id, q_emb),
             )
-            lesson = cur.fetchone()
-            if lesson and lesson["sim"] is not None and float(lesson["sim"]) >= max(0.82, threshold):
-                sim_val = round(float(lesson["sim"]), 4)
-                answer = lesson["right_answer"]
-                source_excerpt = f"Owner-Verified Lesson (match score: {sim_val})"
+            all_lessons = cur.fetchall()
+            exact_lesson = next(
+                (r for r in all_lessons if normalize_question(r["question_pattern"]) == norm_q),
+                None,
+            )
+            best_sim_lesson = max(
+                (r for r in all_lessons if r["sim"] is not None),
+                key=lambda r: float(r["sim"]),
+                default=None,
+            )
+
+            chosen_lesson = None
+            chosen_sim = 0.0
+            if exact_lesson:
+                chosen_lesson = exact_lesson
+                raw_sim = float(exact_lesson["sim"]) if exact_lesson["sim"] is not None else 1.0
+                chosen_sim = round(max(raw_sim, 0.99), 4)
+            elif best_sim_lesson and float(best_sim_lesson["sim"]) >= max(0.82, threshold):
+                chosen_lesson = best_sim_lesson
+                chosen_sim = round(float(best_sim_lesson["sim"]), 4)
+
+            if chosen_lesson:
+                answer = chosen_lesson["right_answer"]
+                source_excerpt = f"Owner-Verified Lesson (match score: {chosen_sim})"
                 cur.execute(
                     """
                     INSERT INTO chat_messages (business_id, customer_question, ai_answer, match_score, source_excerpt)
                     VALUES (%s, %s, %s, %s, %s)
                     RETURNING id;
                     """,
-                    (business_id, question, answer, sim_val, source_excerpt),
+                    (business_id, clean_q, answer, chosen_sim, source_excerpt),
                 )
                 msg_id = str(cur.fetchone()["id"])
                 conn.commit()
                 return {
                     "message_id": msg_id,
                     "answer": answer,
-                    "match_score": sim_val,
+                    "match_score": chosen_sim,
                     "source": source_excerpt,
                     "needs_escalation": False,
                 }
@@ -540,7 +564,7 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
             top_sim = round(float(rows[0]["sim"]), 4) if rows and rows[0]["sim"] is not None else 0.0
             relevant = [r for r in rows if r["sim"] is not None and float(r["sim"]) >= threshold]
 
-            answer, top_chunk = generate_grounded_answer(question, relevant)
+            answer, top_chunk = generate_grounded_answer(clean_q, relevant)
             if top_chunk:
                 excerpt = f'{top_chunk["source_label"]}: "{top_chunk["content"][:160]}..." (match score: {top_sim})'
                 cur.execute(
@@ -549,7 +573,7 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
                     VALUES (%s, %s, %s, %s, %s, %s)
                     RETURNING id;
                     """,
-                    (business_id, question, answer, top_sim, str(top_chunk["id"]), excerpt),
+                    (business_id, clean_q, answer, top_sim, str(top_chunk["id"]), excerpt),
                 )
                 msg_id = str(cur.fetchone()["id"])
                 conn.commit()
@@ -562,14 +586,14 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
                 }
 
             # 3. Fallback -> Pending queue with topic classification
-            topic = classify_topic(question)
+            topic = classify_topic(clean_q)
             cur.execute(
                 """
                 INSERT INTO pending_questions (business_id, customer_question, topic, status)
                 VALUES (%s, %s, %s, 'pending')
                 RETURNING id;
                 """,
-                (business_id, question, topic),
+                (business_id, clean_q, topic),
             )
             pending_id = str(cur.fetchone()["id"])
             cur.execute(
@@ -577,7 +601,7 @@ def run_chat_pipeline(business_id: str, question: str) -> dict:
                 INSERT INTO chat_messages (business_id, customer_question, ai_answer, match_score, source_excerpt)
                 VALUES (%s, %s, %s, %s, %s);
                 """,
-                (business_id, question, FALLBACK_REPLY, top_sim, f"Below threshold {threshold} (match score: {top_sim}) - sent to Pending"),
+                (business_id, clean_q, FALLBACK_REPLY, top_sim, f"Below threshold {threshold} (match score: {top_sim}) - sent to Pending"),
             )
             conn.commit()
             return {
@@ -824,19 +848,48 @@ def rate_message(
             )
 
             if rating == "bad" and right_answer.strip():
-                q_emb = vector_literal(get_embedding(msg["customer_question"]))
+                clean_q = msg["customer_question"].strip()
+                norm_q = normalize_question(clean_q)
+                clean_right = right_answer.strip()
+                q_emb = vector_literal(get_embedding(clean_q))
+
                 cur.execute(
-                    """
-                    INSERT INTO lessons (business_id, chat_message_id, question_pattern, question_embedding, bad_answer, right_answer, updated_at)
-                    VALUES (%s, %s, %s, %s::vector, %s, %s, NOW())
-                    ON CONFLICT (chat_message_id)
-                    DO UPDATE SET
-                        right_answer = EXCLUDED.right_answer,
-                        bad_answer = EXCLUDED.bad_answer,
-                        updated_at = NOW();
-                    """,
-                    (bid, message_id, msg["customer_question"], q_emb, msg["ai_answer"], right_answer.strip()),
+                    "SELECT id, question_pattern FROM lessons WHERE business_id = %s ORDER BY updated_at DESC;",
+                    (bid,),
                 )
+                existing_rows = [
+                    r for r in cur.fetchall() if normalize_question(r["question_pattern"]) == norm_q
+                ]
+
+                if existing_rows:
+                    keep_id = existing_rows[0]["id"]
+                    if len(existing_rows) > 1:
+                        extra_ids = [r["id"] for r in existing_rows[1:]]
+                        cur.execute(
+                            "DELETE FROM lessons WHERE business_id = %s AND id = ANY(%s);",
+                            (bid, extra_ids),
+                        )
+                    cur.execute(
+                        """
+                        UPDATE lessons
+                        SET chat_message_id = %s,
+                            question_pattern = %s,
+                            question_embedding = %s::vector,
+                            bad_answer = %s,
+                            right_answer = %s,
+                            updated_at = NOW()
+                        WHERE id = %s AND business_id = %s;
+                        """,
+                        (message_id, clean_q, q_emb, msg["ai_answer"], clean_right, keep_id, bid),
+                    )
+                else:
+                    cur.execute(
+                        """
+                        INSERT INTO lessons (business_id, chat_message_id, question_pattern, question_embedding, bad_answer, right_answer, updated_at)
+                        VALUES (%s, %s, %s, %s::vector, %s, %s, NOW());
+                        """,
+                        (bid, message_id, clean_q, q_emb, msg["ai_answer"], clean_right),
+                    )
         conn.commit()
         return RedirectResponse("/dashboard", status_code=302)
     finally:
