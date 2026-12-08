@@ -237,3 +237,111 @@ def test_rating_same_answer_twice_updates_existing_lesson():
                 cur.execute("DELETE FROM businesses WHERE id IN (%s, %s);", (biz_a_id, biz_b_id))
             conn.commit()
         conn.close()
+
+def test_rating_same_question_twice_keeps_one_lesson_with_latest_wording():
+    from fastapi.testclient import TestClient
+    from main import app
+
+    init_db()
+    conn = get_conn()
+    biz_id = None
+    try:
+        with conn.cursor() as cur:
+            email = f"step6-test-{uuid.uuid4().hex[:8]}@example.com"
+            cur.execute(
+                """
+                INSERT INTO businesses (name, slug, owner_email, password_hash, min_match_score)
+                VALUES (%s, %s, %s, 'test-hash', 0.42)
+                RETURNING id;
+                """,
+                ("Step6 Test Biz", f"step6-test-{uuid.uuid4().hex[:6]}", email),
+            )
+            biz_id = str(cur.fetchone()["id"])
+
+            cur.execute(
+                """
+                INSERT INTO chat_messages (business_id, customer_question, ai_answer)
+                VALUES
+                    (%s, 'Do you offer teeth whitening?', 'First bad answer'),
+                    (%s, '  do you offer teeth whitening?  ', 'Second bad answer')
+                RETURNING id;
+                """,
+                (biz_id, biz_id),
+            )
+            msg_rows = cur.fetchall()
+            msg1_id = str(msg_rows[0]["id"])
+            msg2_id = str(msg_rows[1]["id"])
+        conn.commit()
+
+        client = TestClient(app)
+
+        # Log in by setting session business_id via test override helper
+        class _AuthMiddleware:
+            def __init__(self, app):
+                self.app = app
+
+            async def __call__(self, scope, receive, send):
+                if scope["type"] == "http":
+                    session = scope.setdefault("session", {})
+                    session["business_id"] = biz_id
+                await self.app(scope, receive, send)
+
+        # Rate first message Bad with first wording
+        res1 = client.post(
+            f"/messages/rate/{msg1_id}",
+            data={"rating": "bad", "right_answer": "First lesson wording"},
+            follow_redirects=False,
+        )
+        # If unauthenticated in TestClient, hit through a fresh app with session injected
+        if res1.status_code == 401:
+            from starlette.middleware.sessions import SessionMiddleware
+            from fastapi import FastAPI
+            import main as main_mod
+
+            wrapped = FastAPI()
+            for route in main_mod.app.routes:
+                wrapped.routes.append(route)
+
+            @wrapped.middleware("http")
+            async def inject_biz(request, call_next):
+                request.session["business_id"] = biz_id
+                return await call_next(request)
+
+            wrapped.add_middleware(SessionMiddleware, secret_key=main_mod.SECRET_KEY)
+            client = TestClient(wrapped)
+
+            res1 = client.post(
+                f"/messages/rate/{msg1_id}",
+                data={"rating": "bad", "right_answer": "First lesson wording"},
+                follow_redirects=False,
+            )
+
+        assert res1.status_code == 302
+
+        # Rate second message for the same question Bad with new wording
+        res2 = client.post(
+            f"/messages/rate/{msg2_id}",
+            data={"rating": "bad", "right_answer": "Updated second lesson wording"},
+            follow_redirects=False,
+        )
+        assert res2.status_code == 302
+
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, right_answer
+                FROM lessons
+                WHERE business_id = %s
+                  AND regexp_replace(lower(trim(question_pattern)), '\\s+', ' ', 'g') = 'do you offer teeth whitening?';
+                """,
+                (biz_id,),
+            )
+            lessons = cur.fetchall()
+            assert len(lessons) == 1, f"Expected 1 lesson, got {len(lessons)}"
+            assert lessons[0]["right_answer"] == "Updated second lesson wording"
+    finally:
+        if biz_id:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM businesses WHERE id = %s;", (biz_id,))
+            conn.commit()
+        conn.close()
